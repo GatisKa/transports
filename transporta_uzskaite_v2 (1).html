@@ -157,11 +157,13 @@
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">Iestāde</label>
-            <input type="text" id="f-inst" placeholder="Iestādes nosaukums">
+            <input type="text" id="f-inst" placeholder="Iestādes nosaukums" list="inst-list" autocomplete="off">
+            <datalist id="inst-list"></datalist>
           </div>
           <div class="form-group">
             <label class="form-label">Struktūrvienība</label>
-            <input type="text" id="f-dept" placeholder="Nodaļa">
+            <input type="text" id="f-dept" placeholder="Nodaļa" list="dept-list" autocomplete="off">
+            <datalist id="dept-list"></datalist>
           </div>
         </div>
         <div class="form-row">
@@ -199,6 +201,29 @@
 
     <div id="sc-fuel" class="screen">
       <div class="metrics" id="fuel-metrics"></div>
+      <div class="card">
+        <div class="card-title">Degvielas korekcija</div>
+        <div style="font-size:13px;color:var(--text2);margin-bottom:12px;">Ja faktiskais degvielas daudzums atšķiras no aprēķinātā, ievadiet korekciju konkrētam mēnesim.</div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Mēnesis</label>
+            <input type="month" id="corr-month">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Korekcija (L) <span>· + vai −</span></label>
+            <input type="number" id="corr-amount" placeholder="piem. -2.5 vai 3.0" step="0.1">
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Iemesls <span>· nav obligāts</span></label>
+          <input type="text" id="corr-reason" placeholder="piem. Degvielas uzskaites precizēšana">
+        </div>
+        <button class="btn-primary" onclick="addCorrection()">Pievienot korekciju</button>
+      </div>
+      <div class="card" id="corrections-card" style="display:none;">
+        <div class="card-title">Korekciju vēsture</div>
+        <div id="corrections-list"></div>
+      </div>
       <div class="card">
         <div class="card-title">Mēneša bilance</div>
         <div id="fuel-months"></div>
@@ -262,6 +287,24 @@
       </div>
 
       <div class="card">
+        <div class="card-title">Iestādes</div>
+        <div id="inst-list-settings"></div>
+        <div style="display:flex;gap:8px;margin-top:12px;">
+          <input type="text" id="new-inst" placeholder="Iestādes nosaukums" style="flex:1;">
+          <button class="btn-outline" onclick="addInst()">Pievienot</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Struktūrvienības</div>
+        <div id="dept-list-settings"></div>
+        <div style="display:flex;gap:8px;margin-top:12px;">
+          <input type="text" id="new-dept" placeholder="Struktūrvienības nosaukums" style="flex:1;">
+          <button class="btn-outline" onclick="addDept()">Pievienot</button>
+        </div>
+      </div>
+
+      <div class="card">
         <div class="card-title">Transportlīdzekļi</div>
         <div id="vehicles-list"></div>
         <div style="display:flex;gap:8px;margin-top:12px;">
@@ -304,7 +347,7 @@
 <div class="toast" id="toast"></div>
 
 <script>
-let S = { trips: [], settings: { startFuel: 100, norm: 8.0 }, vehicles: [], scriptUrl: '' };
+let S = { trips: [], settings: { startFuel: 100, norm: 8.0 }, vehicles: [], institutions: [], departments: [], corrections: [], scriptUrl: '' };
 let syncStatus = 'none'; // none | ok | syncing | error
 
 function load() {
@@ -486,21 +529,25 @@ async function saveTrip() {
 function renderDash() {
   const T = S.trips;
   const totalKm = T.reduce((a,t)=>a+t.km,0);
-  const totalFuel = T.reduce((a,t)=>a+t.fuel,0);
+  const totalFuelActual = T.reduce((a,t)=>a+t.fuel,0);
+  const totalFuelCalc = +(totalKm * S.settings.norm / 100).toFixed(2);
   const totalCost = T.reduce((a,t)=>a+(t.cost||0),0);
-  const balance = S.settings.startFuel - totalFuel;
-  const avg = T.length && totalKm > 0 ? (totalFuel/totalKm*100).toFixed(1) : '—';
+  const balanceCalc = +(S.settings.startFuel - totalFuelCalc).toFixed(2);
+  const balanceActual = +(S.settings.startFuel - totalFuelActual).toFixed(2);
+  const avg = T.length && totalKm > 0 ? (totalFuelActual/totalKm*100).toFixed(1) : '—';
   document.getElementById('dash-metrics').innerHTML =
-    metric(T.length,'','Braucieni') + metric(totalKm.toFixed(1),'km','Kopā nobraukts') +
-    metric(totalFuel.toFixed(1),'L','Kopā degviela') +
-    metric(balance.toFixed(1),'L','Atlikums', balance<10?'red':balance<25?'amber':'green') +
+    metric(T.length,'','Braucieni') +
+    metric(totalKm.toFixed(1),'km','Kopā nobraukts') +
+    metric(totalFuelCalc.toFixed(1),'L','Aprēķ. patēriņš') +
+    metric(balanceCalc.toFixed(1),'L','Atlikums (aprēķ.)', balanceCalc<10?'red':balanceCalc<25?'amber':'green') +
     (totalCost > 0 ? metric(totalCost.toFixed(2),'€','Kopā izmaksas') : '');
-  const pct = Math.max(0,Math.min(100,(balance/Math.max(S.settings.startFuel,1))*100));
+  const pct = Math.max(0,Math.min(100,(balanceCalc/Math.max(S.settings.startFuel,1))*100));
   document.getElementById('dash-fuel').innerHTML =
     '<div class="card-title">Degvielas līmenis</div>' +
-    '<div style="display:flex;justify-content:space-between;font-size:13px;"><span style="font-weight:500;">' + balance.toFixed(1) + ' L atlikums</span><span style="color:var(--text2);">' + pct.toFixed(0) + '%</span></div>' +
-    '<div class="fuel-bar-bg"><div class="fuel-bar-fill ' + (pct<20?'low':'') + '" style="width:' + pct + '%"></div></div>' +
-    '<div style="font-size:11px;color:var(--text3);margin-top:3px;">Sākums: ' + S.settings.startFuel + ' L · Norma: ' + S.settings.norm + ' L/100km · Vid. ' + avg + ' L/100km</div>' +
+    '<div style="display:flex;justify-content:space-between;font-size:13px;"><span style="font-weight:500;">'+balanceCalc.toFixed(1)+' L atlikums (aprēķ.)</span><span style="color:var(--text2);">'+pct.toFixed(0)+'%</span></div>' +
+    '<div class="fuel-bar-bg"><div class="fuel-bar-fill '+(pct<20?'low':'')+'" style="width:'+pct+'%"></div></div>' +
+    '<div style="font-size:11px;color:var(--text3);margin-top:3px;">Sākums: '+S.settings.startFuel+' L · Norma: '+S.settings.norm+' L/100km · Vid. faktiskais: '+avg+' L/100km</div>' +
+    '<div style="font-size:11px;color:var(--text3);margin-top:2px;">Faktiskais atlikums: '+balanceActual.toFixed(1)+' L</div>' +
     (S.scriptUrl ? '<div style="font-size:11px;color:var(--green-text);margin-top:6px;">☁️ Google Sheets sinhronizācija aktīva</div>' : '<div style="font-size:11px;color:var(--text3);margin-top:6px;">Pievienojiet Google Sheets Iestatījumos</div>');
   const recent = [...T].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5);
   document.getElementById('dash-recent').innerHTML = recent.length
@@ -562,34 +609,103 @@ function clearFilters() {
   renderTrips();
 }
 
+function addCorrection() {
+  const month = document.getElementById('corr-month').value;
+  const amount = parseFloat(document.getElementById('corr-amount').value);
+  const reason = document.getElementById('corr-reason').value.trim();
+  if(!month || isNaN(amount)) { alert('Lūdzu ievadiet mēnesi un korekcijas daudzumu.'); return; }
+  if(!S.corrections) S.corrections = [];
+  S.corrections.push({ id: Date.now(), month, amount, reason, date: new Date().toLocaleDateString('lv-LV') });
+  persist();
+  document.getElementById('corr-month').value = '';
+  document.getElementById('corr-amount').value = '';
+  document.getElementById('corr-reason').value = '';
+  toast('Korekcija pievienota ✓');
+  renderFuel();
+}
+
+function deleteCorrection(id) {
+  if(!confirm('Dzēst šo korekciju?')) return;
+  S.corrections = S.corrections.filter(c=>c.id!==id);
+  persist(); renderFuel();
+}
+
+function renderCorrections() {
+  const C = S.corrections || [];
+  const card = document.getElementById('corrections-card');
+  if(!C.length) { card.style.display='none'; return; }
+  card.style.display='block';
+  document.getElementById('corrections-list').innerHTML = C.slice().reverse().map(c=>
+    '<div class="trip-item">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;">' +
+    '<div>' +
+    '<div style="font-size:14px;font-weight:500;">'+c.month+' · '+(c.amount>0?'+':'')+c.amount+' L</div>' +
+    '<div style="font-size:12px;color:var(--text2);margin-top:2px;">'+(c.reason||'Nav norādīts iemesls')+' · '+c.date+'</div>' +
+    '</div>' +
+    '<button class="btn-danger" onclick="deleteCorrection('+c.id+')">Dzēst</button>' +
+    '</div></div>'
+  ).join('');
+}
+
+
 function renderFuel() {
+  renderCorrections();
   const T = S.trips;
+  const C = S.corrections || [];
   const totalKm = T.reduce((a,t)=>a+t.km,0);
-  const totalFuel = T.reduce((a,t)=>a+t.fuel,0);
+  const totalFuelActual = T.reduce((a,t)=>a+t.fuel,0);
+  const totalFuelCalc = +(totalKm * S.settings.norm / 100).toFixed(2);
   const totalCost = T.reduce((a,t)=>a+(t.cost||0),0);
-  const balance = S.settings.startFuel - totalFuel;
+  const totalCorr = C.reduce((a,c)=>a+c.amount,0);
+  const balanceCalc = +(S.settings.startFuel - totalFuelCalc + totalCorr).toFixed(2);
+  const balanceActual = +(S.settings.startFuel - totalFuelActual + totalCorr).toFixed(2);
+
   document.getElementById('fuel-metrics').innerHTML =
-    metric(S.settings.startFuel,'L','Sākuma atlikums') + metric(totalFuel.toFixed(1),'L','Kopā patērēts') +
-    metric(balance.toFixed(1),'L','Faktiskais atlikums',balance<10?'red':balance<25?'amber':'green') +
-    metric(S.settings.norm,'L/100','Patēriņa norma') +
+    metric(S.settings.startFuel,'L','Sākuma atlikums') +
+    metric(totalFuelCalc.toFixed(1),'L','Aprēķinātais patēriņš') +
+    metric(totalFuelActual.toFixed(1),'L','Faktiskais patēriņš') +
+    metric(balanceCalc.toFixed(1),'L','Atlikums (aprēķ.)', balanceCalc<10?'red':balanceCalc<25?'amber':'green') +
+    metric(balanceActual.toFixed(1),'L','Atlikums (faktisk.)', balanceActual<10?'red':balanceActual<25?'amber':'green') +
+    (totalCorr!==0 ? metric((totalCorr>0?'+':'')+totalCorr.toFixed(1),'L','Korekcijas kopā') : '') +
     (totalCost > 0 ? metric(totalCost.toFixed(2),'€','Kopā izmaksas') : '');
+
   const byMonth = {};
-  T.forEach(t=>{const m=t.date.slice(0,7);if(!byMonth[m])byMonth[m]={km:0,fuel:0,count:0,cost:0};byMonth[m].km+=t.km;byMonth[m].fuel+=t.fuel;byMonth[m].count++;byMonth[m].cost+=(t.cost||0);});
+  T.forEach(t=>{
+    const m=t.date.slice(0,7);
+    if(!byMonth[m]) byMonth[m]={km:0,fuelActual:0,fuelCalc:0,count:0,cost:0,corr:0};
+    byMonth[m].km+=t.km;
+    byMonth[m].fuelActual+=t.fuel;
+    byMonth[m].fuelCalc+=+(t.km*S.settings.norm/100);
+    byMonth[m].count++;
+    byMonth[m].cost+=(t.cost||0);
+  });
+  C.forEach(c=>{
+    if(!byMonth[c.month]) byMonth[c.month]={km:0,fuelActual:0,fuelCalc:0,count:0,cost:0,corr:0};
+    byMonth[c.month].corr+=c.amount;
+  });
   const mnames = ['','Janvāris','Februāris','Marts','Aprīlis','Maijs','Jūnijs','Jūlijs','Augusts','Septembris','Oktobris','Novembris','Decembris'];
-  let running = S.settings.startFuel;
-  const rows = Object.keys(byMonth).sort().map(m=>{const d=byMonth[m];running-=d.fuel;return{m,...d,bal:running};});
+  let runningCalc = S.settings.startFuel;
+  let runningActual = S.settings.startFuel;
+  const rows = Object.keys(byMonth).sort().map(m=>{
+    const d=byMonth[m];
+    runningCalc = runningCalc - d.fuelCalc + d.corr;
+    runningActual = runningActual - d.fuelActual + d.corr;
+    return{m,...d,balCalc:+runningCalc.toFixed(2),balActual:+runningActual.toFixed(2)};
+  });
   if(!rows.length){document.getElementById('fuel-months').innerHTML='<div class="empty">Nav datu.</div>';return;}
   document.getElementById('fuel-months').innerHTML = rows.reverse().map(r=>{
     const [y,mo]=r.m.split('-');
-    const col=r.bal<10?'var(--red)':r.bal<25?'#BA7517':'var(--green)';
+    const col=r.balCalc<10?'var(--red)':r.balCalc<25?'#BA7517':'var(--green)';
     return '<div style="padding:12px 0;border-bottom:0.5px solid var(--border);">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
       '<span style="font-weight:500;">'+mnames[+mo]+' '+y+'</span>' +
-      '<span style="font-size:13px;color:'+col+';font-weight:600;">'+r.bal.toFixed(1)+' L</span></div>' +
-      '<div style="display:flex;gap:16px;font-size:12px;color:var(--text2);flex-wrap:wrap;">' +
-      '<span>'+r.count+' braucieni</span><span>'+r.km.toFixed(1)+' km</span><span>'+r.fuel.toFixed(1)+' L</span>' +
-      '<span>'+(r.km>0?(r.fuel/r.km*100).toFixed(1):'—')+' L/100</span>' +
-      (r.cost > 0 ? '<span style="color:var(--green-text);font-weight:500;">'+r.cost.toFixed(2)+' €</span>' : '') +
+      '<span style="font-size:13px;color:'+col+';font-weight:600;">'+r.balCalc.toFixed(1)+' L</span></div>' +
+      '<div style="display:flex;gap:10px;font-size:12px;color:var(--text2);flex-wrap:wrap;">' +
+      '<span>'+r.count+' br.</span><span>'+r.km.toFixed(1)+' km</span>' +
+      '<span>Aprēķ: '+r.fuelCalc.toFixed(1)+' L</span>' +
+      '<span>Faktisk: '+r.fuelActual.toFixed(1)+' L</span>' +
+      (r.corr!==0?'<span style="color:var(--blue-text);font-weight:500;">Kor: '+(r.corr>0?'+':'')+r.corr.toFixed(1)+' L</span>':'') +
+      (r.cost>0?'<span style="color:var(--green-text);font-weight:500;">'+r.cost.toFixed(2)+' €</span>':'') +
       '</div></div>';
   }).join('');
 }
@@ -606,6 +722,16 @@ function renderSettings() {
   document.getElementById('vehicles-list').innerHTML = V.length
     ? V.map((v,i)=>'<div class="setting-row"><span class="setting-label">'+v+'</span><button class="btn-danger" onclick="removeVehicle('+i+')">Dzēst</button></div>').join('')
     : '<div style="font-size:13px;color:var(--text2);padding:8px 0;">Nav pievienotu transportlīdzekļu.</div>';
+
+  const I = S.institutions;
+  document.getElementById('inst-list-settings').innerHTML = I.length
+    ? I.map((v,i)=>'<div class="setting-row"><span class="setting-label">'+v+'</span><button class="btn-danger" onclick="removeInst('+i+')">Dzēst</button></div>').join('')
+    : '<div style="font-size:13px;color:var(--text2);padding:8px 0;">Nav pievienotu iestāžu.</div>';
+
+  const D = S.departments;
+  document.getElementById('dept-list-settings').innerHTML = D.length
+    ? D.map((v,i)=>'<div class="setting-row"><span class="setting-label">'+v+'</span><button class="btn-danger" onclick="removeDept('+i+')">Dzēst</button></div>').join('')
+    : '<div style="font-size:13px;color:var(--text2);padding:8px 0;">Nav pievienotu struktūrvienību.</div>';
 }
 
 async function saveSettings() {
@@ -625,6 +751,29 @@ function addVehicle() {
   persist(); renderSettings();
 }
 function removeVehicle(i) { S.vehicles.splice(i,1); persist(); renderSettings(); }
+
+function addInst() {
+  const v = document.getElementById('new-inst').value.trim();
+  if(!v || S.institutions.includes(v)) return;
+  S.institutions.push(v); document.getElementById('new-inst').value='';
+  persist(); renderSettings(); updateDataLists();
+}
+function removeInst(i) { S.institutions.splice(i,1); persist(); renderSettings(); updateDataLists(); }
+
+function addDept() {
+  const v = document.getElementById('new-dept').value.trim();
+  if(!v || S.departments.includes(v)) return;
+  S.departments.push(v); document.getElementById('new-dept').value='';
+  persist(); renderSettings(); updateDataLists();
+}
+function removeDept(i) { S.departments.splice(i,1); persist(); renderSettings(); updateDataLists(); }
+
+function updateDataLists() {
+  const il = document.getElementById('inst-list');
+  const dl = document.getElementById('dept-list');
+  if(il) il.innerHTML = S.institutions.map(v=>'<option value="'+v+'">').join('');
+  if(dl) dl.innerHTML = S.departments.map(v=>'<option value="'+v+'">').join('');
+}
 
 function confirmClear() {
   if(confirm('Dzēst visus lokālos datus? Google Sheets dati paliks.')) {
@@ -679,6 +828,7 @@ function exportCSV() {
 load();
 document.getElementById('f-date').valueAsDate = new Date();
 if(S.scriptUrl) setSyncStatus('ok');
+updateDataLists();
 renderDash();
 </script>
 </body>
